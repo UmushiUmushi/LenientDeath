@@ -89,14 +89,6 @@ repositories {
 		}
 	}
 
-	maven {
-		name = "Sonatype Snapshots"
-		url = uri("https://oss.sonatype.org/content/repositories/snapshots")
-		content {
-			includeGroup("me.lucko")
-		}
-	}
-
 	// JackFredLib
 	maven {
 		name = "JackFredMaven"
@@ -148,8 +140,6 @@ dependencies {
 	include(modImplementation("xyz.nucleoid:server-translations-api:${properties["server_translations_api_version"]}")!!)
 	include(modImplementation("red.jackf.jackfredlib:jackfredlib-base:${properties["jflib_base_version"]}")!!)
 	include(modImplementation("red.jackf.jackfredlib:jackfredlib-config:${properties["jflib_config_version"]}")!!)
-	include(modImplementation("red.jackf.jackfredlib:jackfredlib-colour:${properties["jflib_colour_version"]}")!!)
-	include(modImplementation("red.jackf.jackfredlib:jackfredlib-lying:${properties["jflib_lying_version"]}")!!)
 
 	modImplementation("net.fabricmc.fabric-api:fabric-api:${properties["fabric-api_version"]}")
 
@@ -259,8 +249,6 @@ if (canPublish) {
 				|  - Server Translations API: ${properties["server_translations_api_version"]}
 				|  - JackFredLib: Base: ${properties["jflib_base_version"]}
 				|  - JackFredLib: Config: ${properties["jflib_config_version"]}
-				|  - JackFredLib: Colour: ${properties["jflib_colour_version"]}
-				|  - JackFredLib: Lying: ${properties["jflib_lying_version"]}
 				|  """.trimMargin())
 		}
 	}

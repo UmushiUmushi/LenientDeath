@@ -70,8 +70,10 @@ public class LenientDeath implements ModInitializer {
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> currentServer = server);
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> currentServer = null);
+        ServerLifecycleEvents.SERVER_STOPPING.register(ItemGlow::cleanup);
 
         ServerTickEvents.END_WORLD_TICK.register(level -> {
+            ItemGlow.tick(level);
             for (ServerPlayer player : level.players()) {
                 var baseAABB = player.getBoundingBox();
                 var supportBlockAABB = new AABB(

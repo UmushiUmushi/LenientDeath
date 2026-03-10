@@ -2,26 +2,37 @@ package red.jackf.lenientdeath;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.scores.PlayerTeam;
+import net.minecraft.world.scores.Scoreboard;
 import org.jetbrains.annotations.Nullable;
-import red.jackf.jackfredlib.api.lying.glowing.EntityGlowLie;
+
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
- * Adds a glowing outline to dropped items for players to easily find their items again. Only shown to the given player.
+ * Adds a glowing outline to dropped items for players to easily find their items again.
+ * CONNECTOR variant: uses vanilla server-side glow visible to all players (no per-player control).
  */
 public class ItemGlow {
-    /**
-     * TODO: figure out a way to read if other mods change this. Low prio
-     */
     private static final int ITEM_MAX_AGE = 6000;
     private static final int ITEM_FLASH_INTERVAL_TICKS = 10;
+    private static final String TEAM_PREFIX = "ld_glow_";
+
+    /**
+     * Tracks glowing items and their current color. WeakHashMap so unloaded entities get cleaned up.
+     */
+    private static final Map<ItemEntity, ChatFormatting> trackedItems = Collections.synchronizedMap(new WeakHashMap<>());
 
     private ItemGlow() {}
 
     /**
-     * Add the outline to a given entity, and show the outline to the player.
-     * TODO update JFLib to allow lies to persist over disconnect
+     * Add the outline to a given entity. Visible to all players in the CONNECTOR variant.
      *
      * @param player Player whose items were dropped.
      * @param entity Item that was dropped.
@@ -30,25 +41,92 @@ public class ItemGlow {
         var config = LenientDeath.CONFIG.instance().droppedItemGlow;
         if (!config.enabled) return;
 
-        var builder = EntityGlowLie.builder(entity)
-                .colour(ChatFormatting.GREEN)
-                .onTick(ItemGlow::itemGlowLieTickCallback);
+        entity.setGlowingTag(true);
 
-        switch (config.glowVisibility) {
-            case everyone -> builder.createAndShow(player.server.getPlayerList().getPlayers());
-            case dead_player -> builder.createAndShow(player);
-            case dead_player_and_team -> {
-                if (!config.noTeamIsValidTeam && player.getTeam() == null) {
-                    builder.createAndShow(player);
-                } else {
-                    builder.createAndShow(player.server.getPlayerList()
-                                                       .getPlayers()
-                                                       .stream()
-                                                       .filter(otherPlayer -> otherPlayer.getTeam() == player.getTeam())
-                                                       .toList());
+        Scoreboard scoreboard = player.server.overworld().getScoreboard();
+        ChatFormatting initialColor = ChatFormatting.GREEN;
+        PlayerTeam team = getOrCreateTeam(scoreboard, initialColor);
+        scoreboard.addPlayerToTeam(entity.getStringUUID(), team);
+
+        trackedItems.put(entity, initialColor);
+    }
+
+    /**
+     * Tick all tracked glowing items — update colors and clean up removed items.
+     */
+    public static void tick(ServerLevel level) {
+        if (trackedItems.isEmpty()) return;
+
+        Scoreboard scoreboard = level.getScoreboard();
+        Iterator<Map.Entry<ItemEntity, ChatFormatting>> it = trackedItems.entrySet().iterator();
+
+        while (it.hasNext()) {
+            Map.Entry<ItemEntity, ChatFormatting> entry = it.next();
+            ItemEntity item = entry.getKey();
+
+            // Clean up removed/picked-up items
+            if (item.isRemoved()) {
+                scoreboard.removePlayerFromTeam(item.getStringUUID());
+                item.setGlowingTag(false);
+                it.remove();
+                continue;
+            }
+
+            // Determine new color
+            ChatFormatting newColor;
+            if (item.getAge() == -32768) { // infinite lifetime
+                newColor = ChatFormatting.LIGHT_PURPLE;
+            } else {
+                int timeRemaining = ITEM_MAX_AGE - item.getAge();
+                newColor = getColourForTimeLeft(timeRemaining);
+            }
+
+            ChatFormatting currentColor = entry.getValue();
+
+            // Handle flash-off phase (null = glow off)
+            if (newColor == null) {
+                item.setGlowingTag(false);
+                if (currentColor != null) {
+                    scoreboard.removePlayerFromTeam(item.getStringUUID());
+                    entry.setValue(null);
+                }
+            } else {
+                item.setGlowingTag(true);
+                if (currentColor != newColor) {
+                    PlayerTeam team = getOrCreateTeam(scoreboard, newColor);
+                    scoreboard.addPlayerToTeam(item.getStringUUID(), team);
+                    entry.setValue(newColor);
                 }
             }
         }
+    }
+
+    /**
+     * Clean up all glow teams on server stop.
+     */
+    public static void cleanup(MinecraftServer server) {
+        Scoreboard scoreboard = server.overworld().getScoreboard();
+
+        // Remove all ld_glow_ teams
+        for (ChatFormatting color : ChatFormatting.values()) {
+            String teamName = TEAM_PREFIX + color.getName();
+            PlayerTeam team = scoreboard.getPlayerTeam(teamName);
+            if (team != null) {
+                scoreboard.removePlayerTeam(team);
+            }
+        }
+
+        trackedItems.clear();
+    }
+
+    private static PlayerTeam getOrCreateTeam(Scoreboard scoreboard, ChatFormatting color) {
+        String teamName = TEAM_PREFIX + color.getName();
+        PlayerTeam team = scoreboard.getPlayerTeam(teamName);
+        if (team == null) {
+            team = scoreboard.addPlayerTeam(teamName);
+            team.setColor(color);
+        }
+        return team;
     }
 
     /**
@@ -75,17 +153,5 @@ public class ItemGlow {
         if (timeLeftSeconds > 60) return ChatFormatting.GOLD;
         if (timeLeftSeconds > 30) return ChatFormatting.RED;
         return (timeLeftTicks % ITEM_FLASH_INTERVAL_TICKS) < (ITEM_FLASH_INTERVAL_TICKS / 2) ? ChatFormatting.RED : null;
-    }
-
-    private static void itemGlowLieTickCallback(ServerPlayer player, EntityGlowLie<ItemEntity> lie) {
-        ItemEntity item = lie.entity();
-        if (item.getRemovalReason() != null && item.getRemovalReason().shouldDestroy()) lie.fade(); // expired or pickup check
-
-        if (item.getAge() == -32768) { // infinite lifetime
-            lie.setGlowColour(ChatFormatting.LIGHT_PURPLE);
-        } else {
-            int timeRemaining = ITEM_MAX_AGE - item.getAge();
-            lie.setGlowColour(getColourForTimeLeft(timeRemaining));
-        }
     }
 }
